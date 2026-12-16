@@ -15,15 +15,16 @@ Run R scripts from the repository root so that relative paths resolve
 correctly. First, edit `scripts/parameters.R` to specify file paths and
 site settings.
 
-All scripts rely on functions located in the `scripts/helpers/` folder. All functions are loaded into the project by the `scripts/parameters.R` script.
+All scripts rely on functions located in the `scripts/helpers/` folder. 
+All functions are loaded into the project by the `scripts/parameters.R` script.
 
 ### 1. Process LiDAR data
 
 Run the following R scripts in order:
 
 - `scripts/ProcessLiDAR.R`
-- `scripts/StructuralClasses.R`
-- `scripts/StructuralStrata.R`
+- `scripts/ForestClasses.R`
+- `scripts/StrataBoundaries.R`
 
 ### 2. Prepare microclimate model inputs
 
