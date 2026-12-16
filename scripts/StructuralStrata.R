@@ -1,8 +1,10 @@
 #' Vertical structural stratification from PAD profiles
+scripts.path <- "scripts/"
+source(paste0(scripts.path,"parameters.R"))
+
 in.path <- paste0(out.data,"pca_clusters/")
 outpath <- paste0(out.data,"strata/")
 dir.create(outpath, showWarnings = F)
-
 
 #' Calculate Max Heights.
 max_heights <- c()
@@ -42,8 +44,13 @@ for(i in 1:length(all.samples)){
   chm <- rast(paste0(head.path,"chm.tif"))
   
   all.pad <- list.files(paste0(head.path,"pad"), pattern = ".tif", full.names = T)
-  pad.r <- lapply(all.pad, rast)
+  pad.r <- lapply(all.pad, terra::rast)
   pad0 <- processPAD(pad.r, chm)
+  
+  outline <- vect(paste0(shp.path,"boundaries/CHM_boundary_",sample.name,".shp"))
+  crs(outline) <- defined_proj
+  pad0 <- mask(pad0, outline)
+  plot(pad0[[1]])
   
   start_heights <- seq(
     from = 0,
@@ -87,10 +94,8 @@ for(i in 1:length(all.samples)){
   dff <- bind_rows(df1, df2, df3, df4, df_all)
   
   dff <- dff %>%
-    dplyr::filter(
-      !is.na(pad),
-      height_m <= study_max_height
-    )
+    dplyr::filter(height_m <= study_max_height) %>%
+    dplyr::mutate(pad = tidyr::replace_na(pad, 0))
   
   df_list[[sample.name]] <- dff
 }
@@ -121,17 +126,17 @@ write_csv(mean_all, paste0(outpath,"mean_profiles_all.csv"))
 
 
 #' Parameters for structural zoning.
+#' Prominence expressed as a percentage of maximum above-ground PAD.
 prominence_threshold <- 0.2
 
 #' The ground boundary is defined where the initial decline
 #' falls below this proportion of its maximum gradient.
 ground_gradient_fraction <- 0.1
 
-
 #' Fit GAMs to the mean profiles.
 all.types <- sort(unique(mean_profiles$Forest.Type))
 
-for(a in 1:length(all.types)){
+for(a in seq_along(all.types)){
   
   ft <- all.types[a]
   
@@ -178,18 +183,12 @@ for(a in 1:length(all.types)){
   pred$sqrt_pad_pos <- pmax(pred$sqrt_pad, 0)
   pred$pad <- pred$sqrt_pad_pos^2
   
-  
-  #' Diagnostic plot.
-  plot(pred$pad, pred$height_m, type = "l", col = "darkgreen", lwd = 2,
-       xlab = "PAD", ylab = "Height (m)",
-       main = paste("Structural Class", ft))
-  
   pad <- pred$pad
   
   
-  #' ------------------------------------------------------------
-  #' STEP 1: Identify local maxima and minima.
-  #' ------------------------------------------------------------
+  # ---------------------------------------------------------
+  # (1) Identify local maxima and minima
+  # ---------------------------------------------------------
   
   #' Calculate direction of change between consecutive points.
   d1_sign <- sign(diff(pad))
@@ -249,36 +248,42 @@ for(a in 1:length(all.types)){
     order(extrema$height_m),
   ]
   
-  
   #' PAD associated with each fitted extremum.
   extrema$pad <- pred$pad[extrema$idx]
   
-  
   #' Difference from preceding extremum.
-  extrema$contrast_prev <- c(
-    NA,
-    abs(diff(extrema$pad))
+  extrema$contrast_prev <- abs(
+    extrema$pad - dplyr::lag(extrema$pad)
   )
   
   
-  #' ------------------------------------------------------------
-  #' STEP 2: Calculate prominence of interior extrema.
-  #' ------------------------------------------------------------
+  # ---------------------------------------------------------
+  # (2) Calculate prominence of extrema
+  # ---------------------------------------------------------
   
   #' Prominence is the smaller PAD contrast between an extremum
   #' and its two neighbouring extrema.
-  extrema$prominence <- NA_real_
+  #' Include the profile endpoints when assessing the first
+  #' and last extrema to avoid excluding the upper canopy peak.
   
-  if(nrow(extrema) > 2){
-    
-    for(i in 2:(nrow(extrema) - 1)){
+  extrema <- extrema %>%
+    dplyr::mutate(
       
-      extrema$prominence[i] <- min(
-        abs(extrema$pad[i] - extrema$pad[i - 1]),
-        abs(extrema$pad[i] - extrema$pad[i + 1])
+      pad_below = dplyr::lag(
+        pad,
+        default = pred$pad[1]
+      ),
+      
+      pad_above = dplyr::lead(
+        pad,
+        default = pred$pad[nrow(pred)]
+      ),
+      
+      prominence = pmin(
+        abs(pad - pad_below),
+        abs(pad - pad_above)
       )
-    }
-  }
+    )
   
   
   #' Maximum observed above-ground PAD provides the reference
@@ -290,19 +295,27 @@ for(a in 1:length(all.types)){
     na.rm = TRUE
   )
   
+  #' Check that above-ground PAD is available.
+  if(!is.finite(reference_pad) || reference_pad <= 0){
+    stop(
+      paste("Invalid reference PAD for forest class", ft)
+    )
+  }
+  
+  #' Express prominence as a percentage of reference PAD.
   extrema$prominence_pct <-
     100 * extrema$prominence / reference_pad
   
   print(extrema)
   
   
-  #' ------------------------------------------------------------
-  #' STEP 3: Retain structurally prominent extrema.
-  #' ------------------------------------------------------------
+  # ---------------------------------------------------------
+  # (3) Retain structurally prominent extrema
+  # ---------------------------------------------------------
   
   extrema_keep <- extrema %>%
     dplyr::filter(
-      !is.na(prominence_pct),
+      is.finite(prominence_pct),
       prominence_pct >= prominence_threshold
     )
   
@@ -315,12 +328,41 @@ for(a in 1:length(all.types)){
     pad = pred$pad[1]
   )
   
-  
   strata_extrema <- dplyr::bind_rows(
     lower_anchor,
     extrema_keep %>%
       dplyr::select(idx, height_m, type, pad)
   ) %>%
+    dplyr::arrange(height_m)
+  
+  
+  #' Ensure retained structural environments alternate between
+  #' dense and open vegetation.
+  #' Where consecutive environments have the same classification,
+  #' retain the densest maximum or sparsest minimum.
+  #' Always preserve the ground anchor.
+  
+  strata_extrema <- strata_extrema %>%
+    dplyr::mutate(
+      
+      run = cumsum(
+        type != dplyr::lag(type, default = "")
+      ),
+      
+      strength = dplyr::case_when(
+        idx == 1 ~ Inf,
+        type == "dense" ~ pad,
+        type == "open" ~ -pad
+      )
+    ) %>%
+    dplyr::group_by(run) %>%
+    dplyr::slice_max(
+      order_by = strength,
+      n = 1,
+      with_ties = FALSE
+    ) %>%
+    dplyr::ungroup() %>%
+    dplyr::select(-run, -strength) %>%
     dplyr::arrange(height_m)
   
   
@@ -346,10 +388,12 @@ for(a in 1:length(all.types)){
     upper_anchor_added <- TRUE
   }
   
+  print(strata_extrema)
   
-  #' ------------------------------------------------------------
-  #' STEP 4: Calculate rate of PAD change with height.
-  #' ------------------------------------------------------------
+  
+  # ---------------------------------------------------------
+  # (4) Calculate rate of PAD change with height
+  # ---------------------------------------------------------
   
   pred$dPAD <- NA_real_
   
@@ -365,14 +409,14 @@ for(a in 1:length(all.types)){
     )
   
   
-  #' ------------------------------------------------------------
-  #' STEP 5: Locate structural boundaries.
-  #' ------------------------------------------------------------
+  # ---------------------------------------------------------
+  # (5) Locate structural boundaries
+  # ---------------------------------------------------------
   
-  boundary_idx <- c()
+  boundary_idx <- integer(0)
   
   
-  #' FIRST BOUNDARY:
+  #' FIRST BOUNDARY
   #' The ground peak is an endpoint, so using the point of
   #' maximum gradient would place the boundary almost at 0 m.
   #' Instead, find where the initial PAD decline has levelled off.
@@ -387,9 +431,27 @@ for(a in 1:length(all.types)){
   ]
   
   
-  #' Identify maximum initial PAD gradient.
+  #' Restrict the search to the initial decline in PAD,
+  #' stopping at the first reversal in gradient.
+  first_rise <- which(
+    pred$dPAD[ground_section] >= 0
+  )[1]
+  
+  if(!is.na(first_rise)){
+    ground_section <- ground_section[seq_len(first_rise)]
+  }
+  
+  #' Check that an initial decline exists.
+  if(!any(pred$dPAD[ground_section] < 0)){
+    stop(
+      paste("No initial PAD decline for forest class", ft)
+    )
+  }
+  
+  
+  #' Identify the steepest initial decline in PAD.
   max_ground_gradient_idx <- ground_section[
-    which.max(abs(pred$dPAD[ground_section]))
+    which.min(pred$dPAD[ground_section])
   ]
   
   max_ground_gradient <- abs(
@@ -403,7 +465,9 @@ for(a in 1:length(all.types)){
   
   
   #' Search only after the point of maximum initial decline.
-  ground_search <- max_ground_gradient_idx:first_upper_idx
+  ground_search <- ground_section[
+    ground_section >= max_ground_gradient_idx
+  ]
   
   ground_search <- ground_search[
     is.finite(pred$dPAD[ground_search])
@@ -429,16 +493,16 @@ for(a in 1:length(all.types)){
     ]
   }
   
-  
   boundary_idx <- c(
     boundary_idx,
     ground_boundary_idx
   )
   
   
-  #' Remaining boundaries:
+  #' REMAINING BOUNDARIES
   #' Between subsequent retained environments, locate the
   #' point where PAD changes most rapidly.
+  
   if(nrow(strata_extrema) > 2){
     
     for(i in 2:(nrow(strata_extrema) - 1)){
@@ -472,9 +536,9 @@ for(a in 1:length(all.types)){
   boundary_heights <- pred$height_m[boundary_idx]
   
   
-  #' ------------------------------------------------------------
-  #' STEP 6: Convert boundaries into vertical strata.
-  #' ------------------------------------------------------------
+  # ---------------------------------------------------------
+  # (6) Convert boundaries into vertical strata
+  # ---------------------------------------------------------
   
   zones <- data.frame(
     type = strata_extrema$type,
@@ -498,6 +562,20 @@ for(a in 1:length(all.types)){
     )
   
   
+  #' Check that rounding has not produced zero-thickness strata.
+  if(any(zones$zone_end <= zones$zone_start)){
+    
+    warning(
+      paste(
+        "Zero or negative stratum thickness detected for forest class",
+        ft
+      )
+    )
+    
+    print(zones)
+  }
+  
+  
   #' Artificial upper anchor is not a true extremum.
   if(upper_anchor_added){
     zones$centre_height[nrow(zones)] <- NA
@@ -508,10 +586,104 @@ for(a in 1:length(all.types)){
   print(zones)
   
   
+  # ---------------------------------------------------------
+  # (7) Diagnostic plot
+  # ---------------------------------------------------------
+  
+  p <- ggplot() +
+    
+    #' Original mean PAD observations.
+    geom_point(
+      data = prof_all,
+      aes(x = pad, y = height_m),
+      colour = "grey65",
+      size = 1.5,
+      alpha = 0.7
+    ) +
+    
+    #' Fitted GAM.
+    geom_path(
+      data = pred,
+      aes(x = pad, y = height_m),
+      colour = "#004d47",
+      linewidth = 0.5
+    ) +
+    
+    #' Retained structural environments and anchors.
+    geom_point(
+      data = strata_extrema,
+      aes(
+        x = pad,
+        y = height_m,
+        colour = type
+      ),
+      size = 3
+    ) +
+    
+    #' Final structural boundaries.
+    geom_hline(
+      yintercept = head(zones$zone_end, -1),
+      linetype = "dashed",
+      colour = "#333333",
+      linewidth = 0.5
+    ) +
+    #' Label structural boundary heights.
+    geom_text(
+      data = data.frame(
+        height_m = head(zones$zone_end, -1)
+      ),
+      aes(
+        x = Inf,
+        y = height_m,
+        label = paste0(height_m, " m")
+      ),
+      hjust = 1.1,
+      vjust = -0.4,
+      colour = "#333333",
+      size = 3.5
+    ) +
+    scale_colour_manual(
+      values = c(
+        "dense" = "#852e47",
+        "open" = "#ca763b"
+      )
+    ) +
+    
+    labs(
+      x = expression(PAD~(m^2~m^{-3})),
+      y = "Height (m)",
+      title = paste("Forest Class", ft),
+      colour = "Structure"
+    ) +
+    
+    theme_classic()
+  
+  print(p)
+  
+  ggsave(
+    filename = file.path(
+      fig.path,
+      paste0("profile_ForestClass_", ft, ".png")
+    ),
+    plot = p,
+    width = 5,
+    height = 7,
+    dpi = 300
+  )
+  
+  
+  # ---------------------------------------------------------
+  # (8) Save structural zones
+  # ---------------------------------------------------------
+  
   saveRDS(
     zones,
-    paste0(outpath,"StrataZones_ft_",ft,".RDS")
+    file.path(
+      outpath,
+      paste0("StrataZones_ft_", ft, ".RDS")
+    )
   )
+
 }
 
 print("done")

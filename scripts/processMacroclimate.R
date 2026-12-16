@@ -2,10 +2,10 @@ scripts.path <- "scripts/"
 source(paste0(scripts.path,"parameters.R"))
 
 #' Tiling and climate download.
-era5_temp <- paste0(out.data,site.location,"/","era5_temp/")
+era5_temp <- paste0(out.data,sample.name,"/era5_temp/")
 dir.create(era5_temp, showWarnings = F)
 
-era5_out <- paste0(head.path,"/era5/") # processed ERA5 output folder
+era5_out <- paste0(out.data,sample.name,"/era5/") # processed ERA5 output folder
 dir.create(era5_out, showWarnings = F)
 
 r1 <- rast(paste0(head.path,"/landcover.tif"))

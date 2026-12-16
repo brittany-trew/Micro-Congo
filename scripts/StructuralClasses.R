@@ -146,8 +146,7 @@ ggsave(
 #' while avoiding subdivision into increasingly similar structural configurations.
 gmm4 <- Mclust(
   pc_scores[, c("PC1", "PC2", "PC3")],
-  G = 4
-)
+  G = 4)
 df$cluster4 <- factor(gmm4$classification)
 
 cluster_summary <- df %>%
@@ -224,6 +223,7 @@ p
 ggsave(plot = p, filename = paste0(out.data,"plots/Classes_PCA.png"))
 
 
+#' Save PCA-classified rasters
 for(i in 1:length(all.samples)){
   sample.name <- all.samples[i]
   head.path <- paste0(mclidar.out,site.location,"/",sample.name,"/", year,"/")

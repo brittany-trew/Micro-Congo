@@ -239,3 +239,104 @@ IntegerMatrix getsoiltypecpp(NumericMatrix bulkden, NumericMatrix clay,
   } // end i
   return soiltype;
 }
+// [[Rcpp::export]]
+NumericVector satvapCpp(NumericVector tc) {
+  IntegerVector dims = tc.attr("dim");
+  // Get dimensions
+  int rows = dims[0];
+  int cols = dims[1];
+  int hrs = dims[2];
+  int n = rows * cols * hrs;
+  NumericVector es(n);
+  for (int i = 0; i < n; ++i) {
+    if (!NumericVector::is_na(tc[i])) {
+      if (tc[i] > 0) {
+        es[i] = 0.61078 * exp(17.27 * tc[i] / (tc[i] + 237.3));
+      }
+      else {
+        es[i] = 0.61078 * exp(21.875 * tc[i] / (tc[i] + 265.5));
+      }
+    }
+    else {
+      es[i] = NA_REAL;
+    }
+  }
+  es.attr("dim") = IntegerVector::create(rows, cols, hrs);
+  return es;
+}
+// [[Rcpp::export]]
+int juldayCpp(int year, int month, int day)
+{
+  double dd = day + 0.5;
+  int madj = month + (month < 3) * 12;
+  int yadj = year + (month < 3) * -1;
+  double j = std::trunc(365.25 * (yadj + 4716)) + std::trunc(30.6001 * (madj + 1)) + dd - 1524.5;
+  int b = 2 - std::trunc(yadj / 100) + std::trunc(std::trunc(yadj / 100) / 4);
+  int jd = static_cast<int>(j + (j > 2299160) * b);
+  return jd;
+}
+// ** Calculates solar time ** //
+double soltimeCpp(int jd, double lt, double lon)
+{
+  double m = 6.24004077 + 0.01720197 * (jd - 2451545);
+  double eot = -7.659 * sin(m) + 9.863 * sin(2 * m + 3.5932);
+  double st = lt + (4 * lon + eot) / 60;
+  return st;
+}
+// ** Calculates solar zenith in radians ** //
+double solzenCpp(double jd, double st, double lat, double lon)
+{
+  double latr = lat * M_PI / 180;
+  double tt = 0.261799 * (st - 12);
+  double dec = (M_PI * 23.5 / 180) * cos(2 * M_PI * ((jd - 159.5) / 365.25));
+  double coh = sin(dec) * sin(latr) + cos(dec) * cos(latr) * cos(tt);
+  double z = acos(coh);
+  return z;
+}
+// ** Calculates day length ** //
+double daylengthCpp(int jd, double lat)
+{
+  double declin = (M_PI * 23.5 / 180) * cos(2 * M_PI * ((jd - 159.5) / 365.25));
+  double latr = lat * M_PI / 180;
+  double hc = -0.01453808 / (cos(latr) * cos(declin)) - tan(latr) * tan(declin);
+  double dl = 0;
+  if (hc < -1) {
+    dl = 24;
+  }
+  else if (hc < 1) {
+    double ha = (acos(hc)) * 180 / M_PI;
+    double m = 6.24004077 + 0.01720197 * (jd - 2451545);
+    double eot = -7.659 * sin(m) + 9.863 * sin(2 * m + 3.5932);
+    double sr = (720 - 4 * ha - eot) / 60;
+    double ss = (720 + 4 * ha - eot) / 60;
+    dl = ss - sr;
+  }
+  return(dl);
+}
+// [[Rcpp::export]]
+NumericVector solarindexarray(IntegerVector year, IntegerVector month,
+                              IntegerVector day, NumericVector hour, NumericMatrix lats, NumericMatrix lons)
+{
+  // Get dims
+  int nrow = lats.nrow();
+  int ncol = lats.ncol();
+  int n = year.size();
+  // Calculate julian day vector
+  NumericVector jd(n);
+  for (int k = 0; k < n; ++k) jd[k] = juldayCpp(year[k], month[k], day[k]);
+  // Get solar index
+  NumericVector si(nrow * ncol * n);
+  for (int i = 0; i < nrow; ++i) {
+    for (int j = 0; j < ncol; ++j) {
+      for (int k = 0; k < n; ++k) {
+        int idx = i + nrow * (j + ncol * k);
+        double st = soltimeCpp(jd[k], hour[k], lons(i, j));
+        double z = solzenCpp(jd[k], st, lats(i, j), lons(i, j));
+        si[idx] = cos(z);
+        if (si[idx] < 0.0) si[idx] = 0.0;
+      }
+    }
+  }
+  si.attr("dim") = IntegerVector::create(nrow, ncol, n);
+  return si;
+}

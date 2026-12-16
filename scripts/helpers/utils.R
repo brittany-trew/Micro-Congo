@@ -1,25 +1,3 @@
-#' @title Load and Install Required R Packages
-#' @description
-#' Loads a vector of R package names. If a package is not already installed, the function installs it from CRAN and then loads it. Useful for reproducible workflows or scripts with many dependencies.
-#' @param packages Character vector. Names of the packages to load.
-#' @return No return value. Side effect: packages are loaded into the session (and installed if missing).
-#' @export
-load_packages <- function(packages) {
-  for (pkg in packages) {
-    if (!require(pkg, character.only = TRUE, quietly = TRUE, warn.conflicts = FALSE)) {
-      message(paste("Installing missing package:", pkg))
-      install.packages(pkg, quiet = TRUE)
-    }
-    suppressPackageStartupMessages(
-      suppressMessages(
-        suppressWarnings(
-          library(pkg, character.only = TRUE, quietly = TRUE, warn.conflicts = FALSE)
-        )
-      )
-    )
-  }
-}
-
 #' @title Identify Inflection Points in LAD Profiles
 #' @description
 #' Fits a GAM across interpolated LAD profiles from multiple LiDAR-derived vertical structures. Identifies heights where the LAD sharply declines, potentially indicating canopy base or ecotone transitions.
@@ -268,34 +246,6 @@ load_packages <- function(packages) {
     warning("Skipping layer due to lm() failure: ", conditionMessage(e))
     return(layer)
   })
-}
-
-
-#' Process raw PAD output:
-processPAD <- function(head.path, dzd, chm){
-  all.pad <- list.files(paste0(head.path,"pad"), pattern = ".tif",full.names = TRUE)
-  pad.list <- lapply(all.pad, rast)
-  pad.r <- do.call(mosaic, pad.list)
-  chm <- resample(chm, pad.r)
-  
-  # ---- heights ----
-  n  <- nlyr(pad.r)
-  z0 <- (0:(n - 1)) * dzd # height at the *bottom* of each layer (m), starting at 0
-  keep <- which(z0 >= dzd) # keep layers starting at dzd and above
-  pad.aboveG <- pad.r[[keep]] # Exclude the ground layer as above
-  z0G <- z0[keep] # the corresponding height vector for pad.aboveG (same length as nlyr(pad.aboveG))
-  
-  chm_max <- as.numeric(global(chm, "max", na.rm = TRUE)[1, 1])  # maximum canopy height in the site (m)
-  max_start <- floor(chm_max / dzd) * dzd # snap that max height down to the dzd grid (e.g., 23.87 -> 23.75)
-  start_heights <- z0G[z0G <= max_start]  # allowable start heights (h0) up to the tallest canopy, on the dzd grid
-  pad.aboveG <- pad.aboveG[[seq_along(start_heights)]]  # truncate PAD layers so they match the number of start heights (keeps indexing consistent)
-  # Replace NA in PAD with 0 wherever CHM has data
-  pad.aboveG[[1]] <- ifel(
-    is.na(pad.aboveG[[1]]) & !is.na(chm),
-    0,
-    pad.aboveG[[1]]
-  )
-  return(list(pad.aboveG, start_heights, z0G))
 }
 
 
