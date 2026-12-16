@@ -15,6 +15,8 @@ Run R scripts from the repository root so that relative paths resolve
 correctly. First, edit `scripts/parameters.R` to specify file paths and
 site settings.
 
+All scripts rely on functions located in the `scripts/helpers/` folder. All functions are loaded into the project by the `scripts/parameters.R` script.
+
 ### 1. Process LiDAR data
 
 Run the following R scripts in order:
@@ -64,6 +66,7 @@ before submitting any stage that requires its outputs.
 
 All submission scripts are located in `scripts/HPC/`.
 
+
 ### 4. Analyse results
 
 - `scripts/strata_means.R`
@@ -75,9 +78,9 @@ All submission scripts are located in `scripts/HPC/`.
 ### 5. Generate Main Figures
 
 - `scripts/Fig1.R`
-- `scripts/Fig2.R`
 - `scripts/Fig3.R`
-
+- `scripts/Fig4.R`
+- `scripts/Fig5.R`
 
 
 Run the statistical analysis and figure-generation scripts using the
