@@ -1,12 +1,12 @@
 #!/bin/bash
-#SBATCH -J imbHt       # job name
+#SBATCH -J IBtime       # job name
 #SBATCH -c 1                       # number of cores
 #SBATCH -t 0-23:00                 # runtime
-#SBATCH -p davies,sapphire,shared  # partitions
-#SBATCH --mem=300000               # memory in MB
-#SBATCH --array=1-1              # no jobs: x years × 25 tiles
-#SBATCH -o R/outputs/IMHet_%A.out        # ONE stdout file for whole array
-#SBATCH -e R/outputs/IMHet_%A.err        # ONE stderr file for whole array
+#SBATCH -p davies,sapphire,shared,serial_requeue  # partitions
+#SBATCH --mem=200G               # memory in MB
+#SBATCH --array=1-55              # no jobs: x years × 25 tiles
+#SBATCH -o R/outputs/IBtime_%A.out        # ONE stdout file for whole array
+#SBATCH -e R/outputs/IBtime_%A.err        # ONE stderr file for whole array
 
 # Paths
 my_packages=${HOME}/R/ifxrstudio/RELEASE_3_19
@@ -20,4 +20,4 @@ singularity exec \
   --bind ${my_packages}:/home/rstudio/R/x86_64-pc-linux-gnu-library/4.2 \
   --env R_LIBS_USER=/home/rstudio/R/x86_64-pc-linux-gnu-library/4.2 \
   $rstudio_singularity_image \
-  Rscript --vanilla scripts/imbalanga/tempVariation.R $((ARRAY_OFFSET + SLURM_ARRAY_TASK_ID))
+  Rscript --vanilla scripts/imbalanga/05-ColSDTime.R $((ARRAY_OFFSET + SLURM_ARRAY_TASK_ID))

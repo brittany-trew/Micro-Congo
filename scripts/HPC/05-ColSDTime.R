@@ -1,7 +1,7 @@
 #' Calculate temporal heterogeneity in daily maximum temperature.
 scripts.path <- "scripts/"
 source(paste0(scripts.path,
-              "mondobai/microParameters.R"))
+              "imbalanga/microParameters.R"))
 
 # -------------------------------
 # Cluster batch command
