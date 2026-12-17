@@ -1,202 +1,218 @@
-#' Extract forest types by grid cells using PCAs
-# ── Setup ---------------------------------------------------------------------
+# =============================================================================
+# Vertical Thermal Heterogeneity
+# Computes spatial maps of peak temperature and vertical thermal spread
+# across the forest column for each year, then takes the mean across 2004-2024
+# =============================================================================
+terraOptions(
+  tempdir = "/Volumes/MicroMaze2/tmp",
+  memfrac = 0.7
+)
+
 scripts.path <- "scripts/"
 source(paste0(scripts.path, "parameters.R"))
 
-in.path <- paste0(out.data, "pca_clusters/")
+#' ----------------------------------------------------------------------------
+#' ----------------------------------------------------------------------------
 
-profiles <- read.csv(paste0(outpath,"mean_profiles.csv"))
+for(b in 1:length(all.samples)){
+  sample.name <- all.samples[[b]]
+  outpath <- paste0(out.data, sample.name, "/verticalSummary/")
 
-max_heights <- c()
-for(i in 1:length(all.samples)){
-  sample.name <- all.samples[i]
-  head.path <- paste0(
-    mclidar.out,
-    site.location,
-    "/",
-    sample.name,
-    "/",
-    year,
-    "/"
-  )
+  # 3A: Mean of vertical standard deviation in Daily Tmax
+  colsd_all <- rast(list.files(outpath, pattern = "^verticalSD_.*.tif$", full.names = TRUE))
+  mean_sd <- app(colsd_all, mean, na.rm = TRUE)
+
+  #' Remove LiDAR artefacts.
+  if(sample.name != "MondoBai"){
+    outline <- vect(paste0(shp.path,"boundaries/CHM_boundary_",sample.name,".shp"))
+    crs(outline) <- defined_proj
+  }else{
+    r <- ifel(!is.na(mean_sd), 1, NA)
+    outline <- as.polygons(
+      r,
+      aggregate = TRUE,
+      na.rm = TRUE
+    )
+  }
   
-  chm <- rast(
-    paste0(head.path, "chm.tif")
+  mean_sd <- mask(mean_sd, outline)
+  r <- ifel(!is.na(mean_sd), 1, NA)
+  outline_small <- as.polygons(
+    r,
+    aggregate = TRUE,
+    na.rm = TRUE
   )
+  # Separate individual polygon components
+  outline_small <- disagg(outline_small)
+  # Retain only the largest polygon
+  outline_small <- outline_small[which.max(expanse(outline_small)), ]
+  outline_small <- fillHoles(outline_small)
+  outline_test <- buffer(outline_small, width = -20)
+  plot(mean_sd)
+  lines(outline_test, col = "red", lwd = 2)
   
-  max_heights[i] <- global(
-    chm,
-    "max",
+  mean_sd <- mask(mean_sd, outline_test)
+  # Remove values above the 95th percentile
+  sd_q98 <- terra::global(
+    mean_sd,
+    fun = stats::quantile,
+    probs = 0.98,
     na.rm = TRUE
   )[1, 1]
-}
-study_max_height <- max(max_heights)
-study_max_height
-
-profiles <- filter(profiles, height_m <= study_max_height)
-
-#' Mean and summary for all the sites & classes:
-mean_profiles <- profiles %>%
-  dplyr::group_by(Forest.Type, height_m) %>%
-  dplyr::summarise(
-    pad = mean(pad, na.rm = TRUE),
-    .groups = "drop") %>%
-  arrange(Forest.Type, height_m)
-
-overall_summary <- profiles %>%
-  dplyr::group_by(height_m) %>%
-  dplyr::summarise(
-    mean_pad = mean(pad, na.rm = TRUE),
-    lo = quantile(pad, 0.1, na.rm = TRUE),
-    hi = quantile(pad, 0.9, na.rm = TRUE),
-    .groups = "drop"
-  ) %>%
-  arrange(height_m)
-
-
-#" Figure 4A.
-final_plot <- ggplot() +
-  # 10-90th percentile ribbons for all sites.
-  geom_ribbon(
-    data = overall_summary,
-    aes(
-      y = height_m,
-      xmin = lo,
-      xmax = hi),
-    fill = "grey80",
-    alpha = 0.4) +
-  # Overall mean profile for all sites
-  geom_path(
-    data = overall_summary,
-    aes(
-      x = mean_pad,
-      y = height_m),
-    linewidth = 0.5,
-    colour = "grey40",
-    alpha = 0.8,
-    linetype = "dashed") +
-  # Mean profile for each structural class
-  geom_path(
-    data = mean_profiles,
-    aes(
-      x = pad,
-      y = height_m,
-      colour = factor(Forest.Type),
-      group = Forest.Type),
-    linewidth = 0.7) +
-  scale_colour_manual(
-    values = c(
-      "1" = "#ca763b",
-      "2" = "#852e47",
-      "3" = "#333333",
-      "4" = "#a09c33"),
-    labels = c(
-      "1" = "1",
-      "2" = "2",
-      "3" = "3",
-      "4" = "4")) +
-  labs(
-    x = "Plant Area Density",
-    y = "Height (m)",
-    colour = "Structural Class") +
-  theme_classic() +
-  theme(
-    legend.position = "right")+
-  ylim(0,40)
-
-#' Plot
-final_plot
-
-ggsave(
-  paste0(out.data, "plots/Vertical_Profiles_All_Sites.png"),
-  plot = final_plot,
-  width = 5,
-  height = 4.5,
-  units = "in",
-  dpi = 300)
-
-
-#" Figure 4B (Schematic only).
-filt.data <- filter(profiles,
-                    Forest.Type == 4)
-filt.profile <- filt.data %>%
-  dplyr::group_by(height_m) %>%
-  dplyr::summarise(
-    pad = mean(pad, na.rm = TRUE),
-    .groups = "drop") %>%
-  arrange(height_m)
-
-#' Add inflection points.
-outpath <- paste0(out.data,"strata/")
-strata <- readRDS(paste0(outpath,"StrataZones_ft_4.RDS"))
-strata <- strata %>%
-  dplyr::mutate(
-    zone_start = ifelse(
-      zone_start == 0,
-      0,
-      pmax(0.5, floor(zone_start / dzd + 0.5) * dzd)
-    ),
-    zone_end = pmax(
-      0.5,
-      floor(zone_end / dzd + 0.5) * dzd
-    )
-  )
-boundary_points <- strata %>%
-  summarise(
-    height_m = list(unique(c(zone_start, zone_end)))) %>%
-  tidyr::unnest(height_m) %>%
-  arrange(height_m) %>%
-  left_join(
-    filt.profile %>%
-      dplyr::select(height_m, pad),
-    by = "height_m") %>%
-  dplyr::slice(-c(1, n()))
+  mean_sd <- ifel(mean_sd > sd_q98, NA, mean_sd)
+  plot(mean_sd)
   
+  writeRaster(
+    mean_sd,
+    paste0(plot.path, "Fig3A_",sample.name,".tif"),
+    overwrite = TRUE
+  )
+  message("  Fig 3A written for: ",sample.name,".")
+  
+  #' Additional Info: Vertical Range in daily tmax
+  colrange_all <- rast(list.files(outpath, pattern = "^verticalRange_.*.tif$", full.names = TRUE))
+  max_range <- app(colrange_all, max, na.rm = TRUE)
+  
+  #' Remove LiDAR artefacts.
+  max_range <- mask(max_range, outline_test)
+  max_range <- mask(max_range, mean_sd)
+  plot(max_range)
 
-#' Plot mean line with inflection points and derived-strata.
-filt_plot <- ggplot() +
-  geom_path(
-    data = filt.profile,
-    aes(
-      x = pad,
-      y = height_m
-    ),
-    colour = "#333333",
-    linewidth = 0.7
-  ) +
-  geom_point(
-    data = boundary_points,
-    aes(
-      x = pad,
-      y = height_m
-    ),
-    size = 2.5
-  ) +
-  geom_text(
-    data = boundary_points,
-    aes(
-      x = pad,
-      y = height_m,
-      label = paste0(height_m, " m")
-    ),
-    nudge_x = 0.03,
-    nudge_y = 0.1,
-    hjust = 0,
-    size = 3
-  ) +
-  labs(
-    x = "Plant Area Density",
-    y = "Height (m)"
-  ) +
-  theme_classic()+
-  ylim(0,40)
-filt_plot
-ggsave(
-  paste0(out.data, "plots/Vertical_Profiles_class4example.png"),
-  plot = filt_plot,
-  width = 4.5,
-  height = 6,
-  units = "in",
-  dpi = 300
-)
-
+  writeRaster(
+    max_range,
+    paste0(plot.path, "max_range_",sample.name,".tif"),
+    overwrite = TRUE
+  )
+  message("  Max range written for: ",sample.name,".")
+  
+  #' 3B Mean Vertical range on the hottest 5% of days
+  max_files <- sort(list.files(
+    outpath,
+    pattern = "^colmax_[0-9]{4}\\.tif$",
+    full.names = TRUE
+  ))
+  
+  range_files <- sort(list.files(
+    outpath,
+    pattern = "^verticalRange_[0-9]{4}\\.tif$",
+    full.names = TRUE
+  ))
+  
+  # Check that the same years are available for both variables
+  max_years <- sub(
+    "^colmax_([0-9]{4})\\.tif$",
+    "\\1",
+    basename(max_files)
+  )
+  range_years <- sub(
+    "^verticalRange_([0-9]{4})\\.tif$",
+    "\\1",
+    basename(range_files)
+  )
+  
+  stopifnot(
+    length(max_files) > 0,
+    length(range_files) > 0,
+    identical(max_years, range_years)
+  )
+  
+  # Load daily raster stacks
+  colmax_all <- rast(max_files)
+  colrange_all <- rast(range_files)
+  
+  # Confirm matching geometry and number/order of days
+  stopifnot(nlyr(colmax_all) == nlyr(colrange_all))
+  
+  #' Calc spatial mean of col Tmax for each day to find the hottest days
+  daily_forest_tmax <- terra::global(
+    colmax_all,
+    fun = "mean",
+    na.rm = TRUE
+  )[, 1]
+  
+  # Overall hottest 5% of days
+  hot_cutoff <- quantile(
+    daily_forest_tmax,
+    probs = 0.95,
+    na.rm = TRUE
+  )
+  
+  hot_day_indices <- which(
+    daily_forest_tmax >= hot_cutoff
+  )
+  
+  message(
+    "  ", sample.name, ": ",
+    length(hot_day_indices),
+    " hot days selected from ",
+    nlyr(colmax_all)
+  )
+  
+  # Select matching vertical-range layers
+  ranges_hot_days <- colrange_all[[hot_day_indices]]
+  
+  # Mean vertical range during hot days for each forest column
+  mean_range_hot_days <- mean(
+    ranges_hot_days,
+    na.rm = TRUE
+  )
+  
+  #' Remove LiDAR artefacts.
+  mean_range_hot_days <- mask(mean_range_hot_days, outline_test)
+  mean_range_hot_days <- mask(mean_range_hot_days, mean_sd)
+  plot(mean_range_hot_days)
+  
+  writeRaster(
+    mean_range_hot_days,
+    paste0(plot.path, "Fig3B_",sample.name,".tif"),
+    overwrite = TRUE
+  )
+  message("  Fig 3B written for: ",sample.name,".")
+  
+  
+  #' 3C Temporal microclimate heterogeneity
+  temporal_files <- sort(list.files(
+    outpath,
+    pattern = "^temporalSD_.*\\.tif$",
+    full.names = TRUE
+  ))
+  
+  # Skip sites that have not finished processing
+  if (length(temporal_files) == 0) {
+    message("  No temporal SD files found for: ",
+            sample.name,
+            ". Skipping.")
+    next
+  }
+  
+  message("  Processing ",
+          sample.name,
+          " using ",
+          length(temporal_files),
+          " height layers.")
+  
+  # Load temporal SD rasters from all heights
+  colsd_all <- rast(temporal_files)
+  
+  # Calculate mean temporal SD across heights
+  mean_sd <- app(colsd_all,
+                 mean,
+                 na.rm = TRUE)
+  
+  # Apply the existing forest mask
+  mean_sd <- mask(mean_sd,
+                  mean_range_hot_days)
+  plot(mean_sd)
+  
+  writeRaster(mean_sd,
+              paste0(plot.path,
+                     "Fig3C_",
+                     sample.name,
+                     ".tif"),
+              overwrite = TRUE)
+  
+  message("  Fig S4 written for: ",
+          sample.name,
+          ".")
+  
+}

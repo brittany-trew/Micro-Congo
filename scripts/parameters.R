@@ -10,12 +10,7 @@
 #' [Load Helper Functions.]
 scripts.path <- "scripts/helpers/"
 #' Load helper functions:
-source(paste0(scripts.path,"utils.R"))
-source(paste0(scripts.path,"helpersGeneral.R"))
-source(paste0(scripts.path,"helpersMicroDrivers.R"))
-source(paste0(scripts.path,"helpersFigures.R"))
-
-# upscaler::source_batch(paste0(scripts.path,"helpers"))
+upscaler::source_batch(paste0(scripts.path))
 
 #' [Required R packages]
 packages <- c("dplyr", "tidyr", "readr", "microclimf",
@@ -42,9 +37,13 @@ mclidar.in <- paste0(mclidar.path,"data/")
 #' (3) Location of ERA5 Reanalysis Data 
 clim.path <- paste0(mclidar.in,"era5/")
 
-#' (4) Inout and output locations for the manuscript analysis (post microclimate modelling)
+#' (4) Input and output locations for the manuscript analysis (post microclimate modelling)
 in.data <- "data/"
 out.data <- "output/"
+
+plot.path <- paste0(out.data,"plots/")
+fig.path <- paste0(out.data,"figures/")
+table.path <- paste0(out.data,"tables/")
 
 #' (5) Location for temporary files (ideally an external hard drive)
 terraOptions(
@@ -65,7 +64,7 @@ site.location <- unique(site.summary$SiteName)
 print(paste0("Site Location: ", site.location))
 all.samples <- unique(site.summary$Sample)
 print(all.samples)
-sample.name <- all.samples[2] #' *CHANGE AS NEEDED*
+sample.name <- all.samples[1] #' *CHANGE AS NEEDED*
 num <- which(site.summary$Sample == sample.name)
 site.sample <- site.summary[num,]
 
@@ -77,6 +76,11 @@ input_month <- site.sample$Month
 #' (3) Projection system.
 defined_proj <- paste0("EPSG:",site.sample$EPSG[[1]])
 print(defined_proj)
+
+#' Shapefiles.
+shp.path <- paste0(in.data,"shapefiles/")
+outline <- vect(paste0(shp.path,"boundaries/CHM_boundary_",sample.name,".shp"))
+crs(outline) <- defined_proj
 
 #' (4) Site-specific Pathways.
 head.path <- paste0(mclidar.out,site.location,"/",sample.name,"/",year,"/")
