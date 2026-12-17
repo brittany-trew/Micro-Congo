@@ -55,15 +55,14 @@ sbatch scripts/HPC/batch-imbalanga.sh
 The submission stages are listed below. Allow each stage to complete
 before submitting any stage that requires its outputs.
 
-1. `batch-imbalanga.sh` — run the model for Imbalanga; use the
+1. `01-batch-imbalanga.sh` and `01-micro.R`— run the model for Imbalanga; use the
    corresponding submission scripts for other sites.
-2. `batch-output.sh` — process model outputs into daily summaries.
-3. `batch-dailymax.sh`
-4. `batch-SDvertical.sh`
-5. `batch-SDtime.sh`
-6. `batch-SDverticalZones.sh`
-7. `batch-SDtemporalZones.sh`
-8. `batch-yearVars.sh`
+2. `02-batch-output.sh` and `02-model-outputs.R`— process raw model tiles into merged daily summaries.
+3. `03-batch-dailymax.sh` and `03-MeanDailyMax.R`- derive daily maximum temperatures
+4. `04-batch-SDvertical.sh` and `04-ColSDVertical.R`- calculate the daily SD of max temperatures for each vertical forest column for each year.
+5. `05-batch-SDtime.sh` and `05-ColSDTime.R` - calculate the SD of daily max temperatures for each voxel over time.
+6. `06-batch-SDverticalZones.sh` and `06-ColSDVerticalStrata.R` - calculate the above metrics for each strata layer
+7. `07-batch-yearVars.sh` and `07-yearlyVariables.R` - derive yearly temperature variables for climate distinctness
 
 All submission scripts are located in `scripts/HPC/`.
 
