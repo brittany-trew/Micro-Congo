@@ -18,7 +18,7 @@ site settings.
 All scripts rely on functions located in the `scripts/helpers/` folder. 
 All functions are loaded into the project by the `scripts/parameters.R` script.
 
-### 1. Process LiDAR data
+### 1. Process LiDAR data.
 
 Run the following R scripts in order:
 
@@ -26,7 +26,7 @@ Run the following R scripts in order:
 - `scripts/ForestClasses.R`
 - `scripts/StrataBoundaries.R`
 
-### 2. Prepare microclimate model inputs
+### 2. Prepare microclimate model inputs.
 
 Download land-cover and PAI data from Google Earth Engine, eg:
 
@@ -43,7 +43,7 @@ followed by:
 - `scripts/GroundMetrics.R`
 - `scripts/processMacroclimate.R`
 
-### 3. Run the microclimate model and process outputs
+### 3. Run the microclimate model and process outputs.
 
 Submit the shell scripts from a terminal on the HPC cluster using
 `sbatch`. For example:
@@ -67,21 +67,28 @@ before submitting any stage that requires its outputs.
 All submission scripts are located in `scripts/HPC/`.
 
 
-### 4. Analyse results
+### 4. Analyse results.
 
 - `scripts/strata_means.R`
 - `scripts/scale_variables.R`
 - `scripts/tmax_warming.R`
+
+### 5. Models.
+
+- `scripts/models_PAI.R`
+- `scripts/modelsCD.R`
 - `scripts/models_PAI.R`
 - `scripts/modelsCD.R`
 
-### 5. Generate Main Figures
+
+### 6. Generate main Figures.
 
 - `scripts/Fig1.R`
 - `scripts/Fig3.R`
 - `scripts/Fig4.R`
 - `scripts/Fig5.R`
 
+### 7. Generate supplementary tables and figures.
 
 Run the statistical analysis and figure-generation scripts using the
 outputs produced above.
