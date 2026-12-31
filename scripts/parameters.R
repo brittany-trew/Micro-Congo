@@ -45,6 +45,12 @@ plot.path <- paste0(out.data,"plots/")
 fig.path <- paste0(out.data,"figures/")
 table.path <- paste0(out.data,"tables/")
 
+plot_dir <- file.path(paste0(plot.path, "pai_lm_final"))
+table_dir <- file.path(paste0(table.path, "pai_lm_final"))
+dir.create(plot_dir, recursive = TRUE, showWarnings = FALSE)
+dir.create(table_dir, recursive = TRUE, showWarnings = FALSE)
+
+
 #' (5) Location for temporary files (ideally an external hard drive)
 terraOptions(
   tempdir = "/Volumes/MicroMaze2/tmp",

@@ -1,299 +1,143 @@
-#' Analyse coarse model.
-#' 
+#' =============================================================================
+#' Table S7. Comparison of MODIS-driven and LiDAR-driven microclimate models
+#' Study site: Imbalanga
+#' =============================================================================
 scripts.path <- "scripts/"
 source(paste0(scripts.path, "parameters.R"))
 
-#' Helpers:
-collapse_vertical <- function(files, chm) {
-  r.lst <- lapply(files, load_masked, chm = chm)
-  r.stk <- rast(r.lst)
-  
-  r.stk[r.stk < 0] <- NA
-  
-  n_days <- nlyr(r.lst[[1]])
-  index  <- rep(seq_len(n_days), times = length(r.lst))
-  print("stack created")
-  colmax <- tapp(
-    r.stk, index,
-    fun = max,
-    na.rm = TRUE
-  )
-  print("colmax created")
-  colmin <- tapp(
-    r.stk, index,
-    fun = min,
-    na.rm = TRUE
-  )
-  
-  colsd <- tapp(
-    r.stk, index,
-    fun = sd,
-    na.rm = TRUE
-  )
-  print("col sd created")
-  col95 <- tapp(
-    r.stk,
-    index,
-    fun = function(x, ...) {
-      quantile(
-        x,
-        probs = 0.95,
-        na.rm = TRUE,
-        names = FALSE
-      )
-    }
-  )
-  print("col95 created")
-  gc()
-  
-  return(list(
-    colmax = colmax,
-    colmin = colmin,
-    colsd  = colsd,
-    col95  = col95
-  ))
-}
+sample.name <- "Imbalanga"
 
-# Extract height (metres) from parent folder name
-# e.g. ".../dailyTemps/5.0m/DailyMax_2009.tif" -> 5
-get_height <- function(f) {
-  as.numeric(sub(".*_([0-9.]+)m\\.tif$", "\\1", basename(f)))
-}
+plot.out <- file.path(out.data, "plots")
+table.out <- file.path(out.data, "tables")
 
-# Load a single height-band raster, resample to CHM grid, then mask pixels
-# where canopy height is below this height band (i.e. above canopy)
-load_masked <- function(f, chm) {
-  hh <- get_height(f)
-  r  <- terra::resample(rast(f), chm)
-  ifel(chm <= hh, NA, r)
-}
+coarse.path <- file.path(out.data, "coarse_rasters")
+fine.path <- file.path(out.data, sample.name, "verticalSummary")
 
-chm <- rast(paste0(head.path,"chm.tif"))
-inpath <- paste0(out.data,"coarse_results/")
-outpath <- paste0(out.data,"coarse_rasters/")
-dir.create(outpath)
+#' [1. Load LiDAR-derived study area mask] -------------------------------------
 
-#' [Loop for each year]
-#' Loads daily max for each year.
-#' Calculates summaries of the vertical columns for each day.
-#' and saves as yearly files: eg., verticalSD_2018.tif.
-yr.seq <- seq(2004, 2024, 1)
+template <- rast(
+  file.path(plot.out, "Fig3A_Imbalanga.tif")
+)
 
-for(i in 1:length(yr.seq)){
-  yr <- yr.seq[[i]]
+#' [2. Load daily temperature summaries] ---------------------------------------
+
+read_stack <- function(path, prefix) {
   
-  message("Processing ", yr, " ...")
-  
-  files_max <- list.files(
-    inpath,
-    pattern    = paste0("DailyMax_", yr, ".*.tif$"),
-    recursive = T,
+  files <- sort(list.files(
+    path,
+    pattern = paste0("^", prefix, "_[0-9]{4}\\.tif$"),
     full.names = TRUE
+  ))
+  
+  years <- as.integer(
+    sub(".*_([0-9]{4})\\.tif$", "\\1", basename(files))
   )
-  print(head(files_max))
-  heights <- as.numeric(
-    sub(".*_([0-9.]+)m\\.tif$", "\\1", basename(files_max))
-  )
-  files_max <- files_max[order(heights)]
   
-  # Max, Min and SD of vertical columns.
-  minmax <- collapse_vertical(files_max, chm)
-  gc()
-  # Daily vertical spread in peak temperatures
-  r_range <- minmax$colmax - minmax$colmin
+  stopifnot(identical(years, 2004:2024))
   
-  print("writing rasters.")
-  writeRaster(minmax$colmax, paste0(outpath, "colmax_", yr, ".tif"), overwrite = TRUE)
-  writeRaster(r_range, paste0(outpath, "verticalRange_", yr, ".tif"), overwrite = TRUE)
-  writeRaster(minmax$colsd, paste0(outpath, "verticalSD_", yr, ".tif"), overwrite = TRUE)
-  writeRaster(minmax$col95, paste0(outpath, "colmax95_", yr, ".tif"), overwrite = TRUE)
-  
-  message("Output written for ", yr)
-  rm(minmax, r_range)
-  gc()
+  rast(files)
 }
 
+coarse_sd <- read_stack(coarse.path, "verticalSD")
+coarse_range <- read_stack(coarse.path, "verticalRange")
 
-plot.out <- paste0(out.data,"plots/")
+fine_max <- read_stack(fine.path, "colmax")
+fine_range <- read_stack(fine.path, "verticalRange")
 
-sample.name <- all.samples[[1]]
-outpath <- paste0(out.data, sample.name, "/coarse_verticalSummary/")
-dir.create(outpath)
 
-inpath <- paste0(out.data, "coarse_rasters/")
+#' [3. MODIS-driven vertical thermal heterogeneity] -----------------------------
 
-# MAP 1: Mean of vertical standard deviation in Daily Tmax
-colsd_all <- rast(list.files(inpath, pattern = "^verticalSD_.*.tif$", full.names = TRUE))
-mean_sd <- app(colsd_all, mean, na.rm = TRUE)
-  
-# Remove values above the 95th percentile
-sd_q95 <- terra::global(
-  mean_sd,
-  fun = stats::quantile,
-  probs = 0.95,
-  na.rm = TRUE
-)[1, 1]
-mean_sd <- ifel(mean_sd > sd_q95, NA, mean_sd)
+# Mean daily vertical SD
+mean_sd <- app(coarse_sd, mean, na.rm = TRUE)
+mean_sd <- mask(mean_sd, template)
 plot(mean_sd)
-
 writeRaster(
   mean_sd,
-  paste0(plot.out, "FigS1_VerticalHet.tif"),
+  file.path(plot.out, "FigS1_VerticalHet.tif"),
   overwrite = TRUE
 )
 
-#' Vertical Range in daily tmax
-colrange_all <- rast(list.files(inpath, pattern = "^verticalRange_.*.tif$", full.names = TRUE))
-max_range <- app(colrange_all, max, na.rm = TRUE)
-# Remove values above the 95th percentile
-sd_q95 <- terra::global(
-  max_range,
-  fun = stats::quantile,
-  probs = 0.95,
-  na.rm = TRUE
-)[1, 1]
-max_range <- ifel(max_range > sd_q95, NA, max_range)
-max_range <- terra::ifel(chm <= 0.5, NA, max_range)
-plot(max_range)
+# Mean daily vertical range
+mean_range <- app(coarse_range, mean, na.rm = TRUE)
+mean_range <- mask(mean_range, template)
+
+writeRaster(
+  mean_range,
+  file.path(plot.out, "mean_range_coarse.tif"),
+  overwrite = TRUE
+)
+
+# Maximum daily vertical range
+max_range <- app(coarse_range, max, na.rm = TRUE)
+max_range <- mask(max_range, template)
+
 writeRaster(
   max_range,
-  paste0(plot.out, "max_range_coarse.tif"),
+  file.path(plot.out, "max_range_coarse.tif"),
   overwrite = TRUE
 )
 
-#' Mean Vertical range on the hottest 5% of days
-outpath <- file.path(
-  out.data,
-  "coarse_rasters"
-)
+#' [4. Identify the hottest 5% of days] ----------------------------------------
+# Use the same LiDAR-defined hot days for both models.
+fine_max <- mask(fine_max, template)
 
-# Find and explicitly sort yearly files
-max_files <- sort(list.files(
-  outpath,
-  pattern = "^colmax_[0-9]{4}\\.tif$",
-  full.names = TRUE
-))
-
-range_files <- sort(list.files(
-  outpath,
-  pattern = "^verticalRange_[0-9]{4}\\.tif$",
-  full.names = TRUE
-))
-
-# Check that the same years are available for both variables
-max_years <- sub(
-  "^colmax_([0-9]{4})\\.tif$",
-  "\\1",
-  basename(max_files)
-)
-
-range_years <- sub(
-  "^verticalRange_([0-9]{4})\\.tif$",
-  "\\1",
-  basename(range_files)
-)
-
-stopifnot(
-  length(max_files) > 0,
-  length(range_files) > 0,
-  identical(max_years, range_years)
-)
-
-# Load daily raster stacks
-colmax_all <- rast(max_files)
-colrange_all <- rast(range_files)
-
-# Confirm matching geometry and number/order of days
-stopifnot(nlyr(colmax_all) == nlyr(colrange_all))
-
-#' Calc spatial mean of col Tmax for each day
-#' So that we can find the hottest days
 daily_forest_tmax <- terra::global(
-  colmax_all,
+  fine_max,
   fun = "mean",
   na.rm = TRUE
 )[, 1]
 
-# Overall hottest 5% of days
 hot_cutoff <- quantile(
   daily_forest_tmax,
   probs = 0.95,
   na.rm = TRUE
 )
 
-hot_day_indices <- which(
-  daily_forest_tmax >= hot_cutoff
-)
+hot_days <- which(daily_forest_tmax >= hot_cutoff)
 
-message(
-  "  ", sample.name, ": ",
-  length(hot_day_indices),
-  " hot days selected from ",
-  nlyr(colmax_all)
-)
+message(length(hot_days), " hot days selected.")
 
-# Select matching vertical-range layers
-ranges_hot_days <- colrange_all[[hot_day_indices]]
-
-# Mean vertical range during hot days for each forest column
-mean_range_hot_days <- mean(
-  ranges_hot_days,
-  na.rm = TRUE
-)
-
-hot_range_q95 <- terra::global(
-  mean_range_hot_days,
-  fun = stats::quantile,
-  probs = 0.95,
-  na.rm = TRUE
-)[1, 1]
-
-mean_range_hot_days <- ifel(
-  mean_range_hot_days > hot_range_q95,
-  NA,
-  mean_range_hot_days
-)
-names(mean_range_hot_days) <- "mean_range_hot_days"
-plot(mean_range_hot_days)
+# MODIS-driven model
+coarse_hot <- mean(coarse_range[[hot_days]], na.rm = TRUE)
+coarse_hot <- mask(coarse_hot, template)
 
 writeRaster(
-  mean_range_hot_days,
-  file.path(
-    plot.out,
-    paste0(
-      "mean_vertical_range_hottest5pct_Coarse.tif"
-    )
-  ),
+  coarse_hot,
+  file.path(plot.out, "mean_vertical_range_hottest5pct_Coarse.tif"),
   overwrite = TRUE
 )
 
-#' Table:
-plot.out <- paste0(out.data,"plots/")
-table.out <- paste0(out.data,"tables/")
+# LiDAR-driven model
+fine_hot <- mean(fine_range[[hot_days]], na.rm = TRUE)
+fine_hot <- mask(fine_hot, template)
 
-metric_files <- list(
-  "Mean daily vertical SD" =
-    file.path(plot.out, "FigS1_VerticalHet.tif"),
+#' [5. Match LiDAR-driven and MODIS-driven results] ----------------------------
+
+fine_metrics <- list(
+  "Mean daily vertical SD" = template,
+  
+  "Mean daily vertical range" =
+    rast(file.path(plot.out, "mean_range_Imbalanga.tif")),
+  
   "Maximum daily vertical range" =
-    file.path(plot.out, "max_range_coarse.tif"),
-  "Mean vertical range on hottest 5% of days" =
-    file.path(plot.out, "mean_vertical_range_hottest5pct_Coarse.tif")
+    rast(file.path(plot.out, "max_range_Imbalanga.tif")),
+  
+  "Mean vertical range on hottest 5% of days" = fine_hot
 )
 
-# Calculate statistics for one metric raster
-summarise_metric <- function(file, metric_name) {
-  if (!file.exists(file)) {
-    message(metric_name, " — raster file missing: ", file)
-    return(NULL)
-  }
+coarse_metrics <- list(
+  "Mean daily vertical SD" = mean_sd,
   
-  x <- terra::values(terra::rast(file), mat = FALSE)
-  x <- x[is.finite(x)]
+  "Mean daily vertical range" = mean_range,
   
-  if (length(x) == 0) {
-    message(metric_name, " — raster contains no valid cells.")
-    return(NULL)
-  }
+  "Maximum daily vertical range" = max_range,
+  
+  "Mean vertical range on hottest 5% of days" = coarse_hot
+)
+
+#' [6. Calculate summary statistics] -------------------------------------------
+
+get_stats <- function(x) {
   
   qs <- quantile(
     x,
@@ -301,43 +145,94 @@ summarise_metric <- function(file, metric_name) {
     names = FALSE
   )
   
-  data.frame(
-    metric = metric_name,
-    valid_cells = length(x),
-    mean = mean(x),
-    sd = sd(x),
-    minimum = min(x),
-    percentile_05 = qs[1],
-    percentile_25 = qs[2],
-    median = qs[3],
-    percentile_75 = qs[4],
-    percentile_95 = qs[5],
-    maximum = max(x)
+  c(
+    Mean = mean(x),
+    SD = sd(x),
+    P05 = qs[1],
+    P25 = qs[2],
+    Median = qs[3],
+    P75 = qs[4],
+    P95 = qs[5]
   )
 }
 
-# Summarise each raster
-metric_results <- lapply(names(metric_files), function(metric_name) {
-  summarise_metric(
-    file = metric_files[[metric_name]],
-    metric_name = metric_name
+#' Compare models using only columns with valid estimates in both
+compare_models <- function(metric) {
+  
+  fine <- fine_metrics[[metric]]
+  coarse <- coarse_metrics[[metric]]
+  
+  compareGeom(fine, coarse, stopOnError = TRUE)
+  
+  x <- values(fine, mat = FALSE)
+  y <- values(coarse, mat = FALSE)
+  
+  # Identical spatial coverage for both models
+  valid <- is.finite(x) & is.finite(y)
+  
+  stopifnot(sum(valid) > 1)
+  
+  fine_stats <- get_stats(x[valid])
+  coarse_stats <- get_stats(y[valid])
+  
+  # Percentage difference relative to LiDAR-driven estimates
+  difference <- 100 * (coarse_stats - fine_stats) / fine_stats
+  
+  dplyr::bind_rows(
+    data.frame(
+      Variable = metric,
+      Model = "LiDAR",
+      N = sum(valid),
+      t(fine_stats)
+    ),
+    data.frame(
+      Variable = metric,
+      Model = "MODIS",
+      N = sum(valid),
+      t(coarse_stats)
+    ),
+    data.frame(
+      Variable = metric,
+      Model = "Percentage difference",
+      N = sum(valid),
+      t(difference)
+    )
   )
-})
+}
 
-metric_results <- Filter(Negate(is.null), metric_results)
+#' [7. Combine results] --------------------------------------------------------
 
+comparison <- lapply(
+  names(fine_metrics),
+  compare_models
+) |>
+  dplyr::bind_rows()
 
-metric_statistics <- do.call(rbind, metric_results)
-rownames(metric_statistics) <- NULL
+print(comparison)
 
-# Round summary statistics and keep the cell counts exact
-stat_columns <- setdiff(names(metric_statistics), c("metric", "valid_cells"))
-metric_statistics[stat_columns] <- round(metric_statistics[stat_columns], 3)
+#' [8. Format supplementary table] ---------------------------------------------
 
-print(metric_statistics)
+tableS7 <- comparison |>
+  dplyr::filter(Model == "Percentage difference") |>
+  dplyr::select(-Model) |>
+  dplyr::mutate(
+    dplyr::across(
+      Mean:P95,
+      ~ sprintf("%+.1f%%", .x)
+    )
+  ) |>
+  dplyr::rename(
+    "No. of columns" = N,
+    "5th percentile" = P05,
+    "25th percentile" = P25,
+    "75th percentile" = P75,
+    "95th percentile" = P95
+  )
+
+print(tableS7)
 
 write.csv(
-  metric_statistics,
-  file.path(table.out, "table_coarseModels.csv"),
+  tableS7,
+  file.path(table.out, "tableS7.csv"),
   row.names = FALSE
 )
